@@ -31,6 +31,8 @@ library(janitor)
 library(ggplot2)
 library(ggrepel)
 library(plotly)
+library(viridis)   # used by group_comparison_plot() for the population/sample palette
+library(MASS)      # transitive dep of ggplot2::stat_ellipse(type = "t"), used in group_comparison_plot()/pca_scores_plot()
 library(psych)   # used by run_population_pca(); confirm a WASM build exists at repo.r-wasm.org
 
 source("R/filter_module.R")
