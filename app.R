@@ -113,6 +113,46 @@ population_summary_table <- function(df, cols, digits = 2) {
   dplyr::mutate(out, dplyr::across(dplyr::where(is.numeric), ~ round(.x, digits)))
 }
 
+# Not provided by any module — 2D density contour with marginal histograms
+# on the top/right edges. This is a native plotly::plot_ly() construction,
+# not a ggplot -- there's no ggplot2 equivalent of Histogram2dContour, so
+# unlike every other plot in this app it's built directly against plotly's
+# trace/axis-domain API rather than going through ggplotly(). The axis
+# layout (shared "x"/"y" for the main panel at domain [0,0.85], narrow
+# "x2"/"y2" for the marginal histograms at domain [0.85,1]) mirrors the
+# standard plotly Histogram2dContour subplot recipe.
+contour_histogram_plot <- function(df, x, y, title = "") {
+  keep <- !is.na(df[[x]]) & !is.na(df[[y]])
+  xvals <- df[[x]][keep]
+  yvals <- df[[y]][keep]
+  
+  plotly::plot_ly() %>%
+    plotly::add_histogram2dcontour(
+      x = xvals, y = yvals, colorscale = "Blues", reversescale = TRUE,
+      xaxis = "x", yaxis = "y"
+    ) %>%
+    plotly::add_markers(
+      x = xvals, y = yvals, xaxis = "x", yaxis = "y",
+      marker = list(color = "rgba(0,0,0,0.3)", size = 3)
+    ) %>%
+    plotly::add_histogram(
+      y = yvals, xaxis = "x2", marker = list(color = "rgba(0,0,0,1)")
+    ) %>%
+    plotly::add_histogram(
+      x = xvals, yaxis = "y2", marker = list(color = "rgba(0,0,0,1)")
+    ) %>%
+    plotly::layout(
+      title = title,
+      xaxis = list(title = pretty_label(x), zeroline = FALSE, domain = c(0, 0.85), showgrid = FALSE),
+      yaxis = list(title = pretty_label(y), zeroline = FALSE, domain = c(0, 0.85), showgrid = FALSE),
+      xaxis2 = list(zeroline = FALSE, domain = c(0.85, 1), showgrid = FALSE),
+      yaxis2 = list(zeroline = FALSE, domain = c(0.85, 1), showgrid = FALSE),
+      bargap = 0,
+      hovermode = "closest",
+      showlegend = FALSE
+    )
+}
+
 ui <- fluidPage(
   titlePanel("Anthropometric Accommodation Study"),
   sidebarLayout(
@@ -165,6 +205,11 @@ ui <- fluidPage(
             column(4, uiOutput("xy_controls")),
             column(8, plotlyOutput("comparison_plot", height = "550px"))
           )
+        ),
+        tabPanel(
+          "Contour Plot",
+          uiOutput("contour_controls"),
+          uiOutput("contour_plots_ui")
         ),
         tabPanel(
           "PCA",
@@ -370,6 +415,52 @@ server <- function(input, output, session) {
     ggplotly(p) %>%
       layout(legend = list(orientation = "h", y = -0.2)) %>%
       add_point_labels(study_groups, input$cmp_x, input$cmp_y, id_var)
+  })
+  
+  # ===========================================================================
+  # --- Contour Plot: 2D density contour + marginal histograms, one plot
+  #     per active population ---
+  # ===========================================================================
+  output$contour_controls <- renderUI({
+    req(population_numeric_cols())
+    default_pair <- study_config$bivariate_pairs[[1]]
+    cols <- population_numeric_cols()
+    default_x <- if (!is.null(default_pair) && default_pair$x %in% cols) default_pair$x else cols[1]
+    default_y <- if (!is.null(default_pair) && default_pair$y %in% cols) default_pair$y else cols[min(2, length(cols))]
+    
+    tagList(
+      selectInput("contour_x", "X variable", choices = cols, selected = default_x),
+      selectInput("contour_y", "Y variable", choices = cols, selected = default_y)
+    )
+  })
+  
+  output$contour_plots_ui <- renderUI({
+    req(active_populations())
+    tagList(lapply(names(active_populations()), function(pop_name) {
+      tagList(
+        h5(pop_name),
+        div(style = "max-width: 650px;",
+            plotlyOutput(paste0("contour_plot_", pop_name), height = "600px")),
+        hr()
+      )
+    }))
+  })
+  
+  observe({
+    pops <- active_populations()
+    req(pops, input$contour_x, input$contour_y)
+    for (pop_name in names(pops)) {
+      local({
+        nm <- pop_name
+        output[[paste0("contour_plot_", nm)]] <- renderPlotly({
+          req(input$contour_x, input$contour_y)
+          validate(need(input$contour_x != input$contour_y,
+                        "Choose two different variables for X and Y."))
+          contour_histogram_plot(active_populations()[[nm]], input$contour_x, input$contour_y,
+                                 title = nm)
+        })
+      })
+    }
   })
   
   # ===========================================================================
