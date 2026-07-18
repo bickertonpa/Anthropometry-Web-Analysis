@@ -67,6 +67,52 @@ add_point_labels <- function(plotly_obj, df, x, y, label_col, yshift = 12) {
   )
 }
 
+# Not provided by any module — most frequent raw value. For continuous
+# anthropometric measurements this is a fairly blunt statistic (it's exact-
+# value frequency, not a density-based mode), but it's what "mode" means
+# for a plain summary table without pulling in an extra package.
+calc_mode <- function(x) {
+  x <- stats::na.omit(x)
+  if (length(x) == 0) return(NA_real_)
+  ux <- unique(x)
+  ux[which.max(tabulate(match(x, ux)))]
+}
+
+# Not provided by any module — Fisher-Pearson skewness (population moments,
+# not the bias-corrected sample version). Implemented directly rather than
+# adding a dependency (e.g. e1071/moments) just for one statistic, given how
+# many otherwise-invisible package gaps have already turned up getting this
+# app running under webR.
+calc_skewness <- function(x) {
+  x <- stats::na.omit(x)
+  n <- length(x)
+  if (n < 3) return(NA_real_)
+  m <- mean(x)
+  s <- sqrt(sum((x - m)^2) / n)
+  if (s == 0) return(NA_real_)
+  (sum((x - m)^3) / n) / s^3
+}
+
+# Not provided by any module — one row of summary stats per numeric column.
+population_summary_table <- function(df, cols, digits = 2) {
+  cols <- intersect(cols, names(df))
+  rows <- lapply(cols, function(col) {
+    x <- df[[col]]
+    data.frame(
+      variable = col,
+      mean     = mean(x, na.rm = TRUE),
+      median   = stats::median(x, na.rm = TRUE),
+      mode     = calc_mode(x),
+      min      = min(x, na.rm = TRUE),
+      max      = max(x, na.rm = TRUE),
+      sd       = stats::sd(x, na.rm = TRUE),
+      skewness = calc_skewness(x)
+    )
+  })
+  out <- dplyr::bind_rows(rows)
+  dplyr::mutate(out, dplyr::across(dplyr::where(is.numeric), ~ round(.x, digits)))
+}
+
 ui <- fluidPage(
   titlePanel("Anthropometric Accommodation Study"),
   sidebarLayout(
@@ -103,6 +149,15 @@ ui <- fluidPage(
                        choices = c("Raw number" = "raw", "Raw number + percentile" = "both"),
                        selected = "both", inline = TRUE),
           uiOutput("pct_tables_ui")
+        ),
+        tabPanel(
+          "Population Statistics",
+          h4("Summary Statistics"),
+          uiOutput("popstat_tables_ui"),
+          hr(),
+          h4("Histogram"),
+          uiOutput("hist_controls"),
+          plotlyOutput("hist_plot", height = "500px")
         ),
         tabPanel(
           "Comparison Plot",
@@ -216,6 +271,65 @@ server <- function(input, output, session) {
         }, rownames = FALSE)
       })
     }
+  })
+  
+  # ===========================================================================
+  # --- Population Statistics: summary table (one per active population) +
+  #     histogram with variable/bin controls ---
+  # ===========================================================================
+  
+  # Numeric columns available in the population data itself -- these
+  # describe the population(s), so intentionally not restricted to columns
+  # also present in the sample (unlike common_cols()).
+  population_numeric_cols <- reactive({
+    req(pop1_filtered())
+    cols <- names(pop1_filtered())[vapply(pop1_filtered(), is.numeric, logical(1))]
+    setdiff(cols, study_config$exclude_cols)
+  })
+  
+  output$popstat_tables_ui <- renderUI({
+    req(active_populations())
+    tagList(lapply(names(active_populations()), function(pop_name) {
+      tagList(h5(pop_name), tableOutput(paste0("popstat_table_", pop_name)), hr())
+    }))
+  })
+  
+  observe({
+    pops <- active_populations()
+    req(pops, population_numeric_cols())
+    for (pop_name in names(pops)) {
+      local({
+        nm <- pop_name
+        output[[paste0("popstat_table_", nm)]] <- renderTable({
+          population_summary_table(active_populations()[[nm]], population_numeric_cols())
+        }, rownames = FALSE)
+      })
+    }
+  })
+  
+  output$hist_controls <- renderUI({
+    req(population_numeric_cols())
+    tagList(
+      selectInput("hist_var", "Variable", choices = population_numeric_cols()),
+      sliderInput("hist_bins", "Number of bins", min = 5, max = 100, value = 30)
+    )
+  })
+  
+  output$hist_plot <- renderPlotly({
+    req(active_populations(), input$hist_var, input$hist_bins)
+    
+    hist_data <- Map(add_group_col, active_populations(), names(active_populations())) |>
+      dplyr::bind_rows()
+    hist_data <- hist_data[!is.na(hist_data[[input$hist_var]]), ]
+    
+    p <- ggplot2::ggplot(hist_data, ggplot2::aes(x = .data[[input$hist_var]], fill = group)) +
+      ggplot2::geom_histogram(position = "identity", alpha = 0.55, bins = input$hist_bins, color = "white") +
+      ggplot2::scale_fill_viridis_d(option = "viridis", end = 0.85) +
+      ggplot2::labs(x = pretty_label(input$hist_var), y = "Count", fill = NULL,
+                    title = paste("Distribution of", pretty_label(input$hist_var))) +
+      theme_study()
+    
+    ggplotly(p)
   })
   
   # ===========================================================================
