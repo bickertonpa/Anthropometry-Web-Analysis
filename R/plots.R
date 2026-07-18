@@ -178,7 +178,7 @@ group_comparison_plot <- function(population_groups, study_groups, x, y, id_var 
   
   p <- ggplot2::ggplot(combined, ggplot2::aes(x = .data[[x]], y = .data[[y]],
                                               color = group, fill = group, shape = group)) +
-    ggplot2::stat_ellipse(data = ellipse_data, linewidth = 0.8, alpha = 0.8) +
+    ggplot2::stat_ellipse(data = ellipse_data, level = ellipse_level, linewidth = 0.8, alpha = 0.8) +
     ggplot2::geom_point(
       data = population_groups,
       size = STUDY_POINT_SIZE - 0.5, stroke = STUDY_POINT_STROKE, alpha = STUDY_POINT_ALPHA
